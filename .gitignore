@@ -49,3 +49,9 @@ apps/.service/
 # Prewarmed cache built by scripts/seed_cache.py. A build artifact, and a
 # large binary: ship it out of band rather than committing it.
 seed/
+
+# DreamHost drops this in the checkout root: a root-owned symlink to
+# /dh/web/diag, their web diagnostics. Appeared 2026-11-19, harmless, and not
+# ours to delete -- the account has no sudo. Ignored so `git status` on the VPS
+# stays readable and a deploy never trips over it.
+.dh-diag
