@@ -213,17 +213,82 @@ time rather than at startup.
 
 Create the mailbox before the file: DreamHost panel -> **Mail** -> **Manage
 Email**, add `noreply@newfire.music` as a full mailbox on this domain. Then put
-its password into `SMTP_LOGIN` **with an editor**, not by retyping the heredoc
-above -- a password typed at a shell prompt is a line in `~/.bash_history` for
-as long as that file lives, and this one can send mail as the site. The
-`chmod 600` matters for the same reason; the file is otherwise world-readable on
-a machine that has other users.
+its password into `SMTP_LOGIN` with `scripts/set_smtp_password.py`, not by
+retyping the heredoc above -- a password typed at a shell prompt is a line in
+`~/.bash_history` for as long as that file lives, and one passed as an argument
+is world-readable in `/proc/<pid>/cmdline` while it runs. The script takes it on
+stdin, so it reaches neither, and echoes back only a character count:
+
+```bash
+read -rsp 'password: ' PW && echo
+printf '%s' "$PW" | ~/newfire-venv/bin/python scripts/set_smtp_password.py
+unset PW
+```
+
+The `chmod 600` matters for the same reason; the file is otherwise
+world-readable on a machine that has other users.
 
 The three SMTP names are all it takes: `common.py` builds the sender at import
 and checks it there, so a missing `SMTP_SENDER` or a `SMTP_LOGIN` without its
 colon stops the app the same visible way a missing `MB_USER_AGENT_CONTACT` does,
 rather than waiting to throw inside somebody's password reset. Leaving
 `SMTP_SERVER` unset is still a valid choice -- see "Before you announce it".
+
+**2a. Publish the mail authentication records.** DreamHost does two of the three
+by itself: adding the domain gives it an SPF record, and enabling DKIM publishes
+a key at `dreamhost._domainkey`. Neither is worth assuming -- check they
+resolve:
+
+```bash
+dig +short TXT newfire.music | grep spf
+dig +short TXT dreamhost._domainkey.newfire.music
+```
+
+**DMARC is not one of the two, and nothing anywhere warns you.** A domain with
+SPF and DKIM but no DMARC record is not misconfigured, it is unenforced:
+receivers report `dmarc=none`, and the two aligned signatures already there buy
+nothing, because DMARC is the record that tells a receiver what to do when they
+fail. Add it by hand -- panel -> **Domains** -> **Manage Domains** -> **DNS**
+for `newfire.music` -- as a TXT record named `_dmarc`:
+
+```text
+v=DMARC1; p=none; rua=mailto:admin@newfire.music
+```
+
+A role address on the domain rather than a personal one, because `rua` is
+published in DNS and stays readable to anyone -- including the scrapers that
+harvest report addresses. It also needs no `_report._dmarc` authorization
+record, which a destination outside the domain would.
+
+No `fo=` and no `ruf=`: `fo` only governs when *failure* reports are sent, so it
+does nothing without a `ruf` address, and failure reports carry message content
+that most large receivers decline to send at all. `rua` aggregates are the part
+that works. The unset options default sensibly too -- relaxed alignment, every
+message sampled, daily reports.
+
+`p=none` asks receivers to enforce nothing and to mail aggregate reports
+instead, which is the opening move rather than timidity: it is how you learn
+whether anything *other* than this mailbox sends as the domain before a
+`quarantine` policy starts silently filing that mail away. Tighten to
+`p=quarantine` after a week or two of clean reports. Alignment is already
+satisfied -- DKIM signs as `d=newfire.music` and SPF authenticates the same
+domain -- so the record passes as soon as it exists.
+
+**Rotating the mailbox password.** The host can force this: DreamHost reset this
+mailbox after its October 2026 incident. The app reads `SMTP_LOGIN` once, at
+import, so a rotation needs the file rewritten *and* the server restarted; until
+both have happened every send fails with `535 ... authentication failed`.
+
+Nothing reports that. The only routes that send are password resets and the
+watchdogs, and the watchdogs only mail on a *transition* -- so a stale password
+stays invisible until the day something needs to send, and because both alert
+paths go through this one mailbox (see "Knowing when it breaks"), that is also
+the day you have no alerting. After any rotation, prove it rather than assume
+it:
+
+```bash
+~/newfire-venv/bin/python scripts/send_test_email.py you@example.com
+```
 
 **3. Seed the cache.** From your Mac, against the mirror, and *before* the
 app has ever run on the server — a sync prunes releases its source no longer
